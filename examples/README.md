@@ -11,11 +11,14 @@ Open <http://127.0.0.1:9234> and select an example, or navigate directly to
 `/?example=pattern-grid`. Vite resolves the package to local `src/` code, so runtime
 and example changes reload during development. No library build is required.
 
-Procedural fills require WebGPU. For DOM effects, use a recent Chromium browser,
-enable `chrome://flags/#enable-experimental-web-platform-features`, and restart it.
+For browser requirements, see the [package README](../README.md).
 
 ## Manual testing
 
+- `hit-testing` (`/?example=hit-testing`): click each corner button once, then
+  click the input and type `hello`. The status outside the canvas should show
+  `1, 1, 1, 1` and `hello`. The UI is rendered through a blur with a radius of
+  2 CSS pixels; confirm the blur is visible to rule out DOM fallback.
 - `large-texture`: test 5120 × 5120 and 6144 × 4608 DOM content through two shaders.
   Scroll to all four labeled corners and switch between large and small sizes.
   The source should turn red; green indicates the DOM fallback. The canvas CSS size

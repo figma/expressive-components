@@ -4,6 +4,12 @@ import './index.css'
 
 const examples = [
   {
+    name: 'hit-testing',
+    title: 'DOM hit testing',
+    description: 'Example test case for clicking on UI elements. The shader applied is a simple blur.',
+    category: 'Interaction',
+  },
+  {
     name: 'large-texture',
     title: 'Large texture',
     description: 'Oversized DOM content, downsampled to a bounded render texture.',

@@ -2,6 +2,12 @@
 
 # Unreleased
 
+# Expressive Components v0.2.1 (30 November 2026)
+
+## Fixed
+- Register DOM hit-test geometry after shader rendering so UI elements remain clickable in the canvas.
+- Corrected browser requirements for Chrome 157's stable HTML-in-Canvas support.
+
 # Expressive Components v0.2.0 (21 October 2026)
 
 ## Added

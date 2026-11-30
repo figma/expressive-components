@@ -1,6 +1,6 @@
 {
   "name": "@figma/expressive-components",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "React components for WebGPU shader fills and effects on DOM content.",
   "license": "MIT",
   "type": "module",

@@ -263,6 +263,11 @@ export function useShaderRuntime({
         shaders.forEach((effect, idx) => {
           effect.render(runtime.gpu.device, runtime.getShaderState(idx))
         })
+        if (hasChildren && content && typeof canvas?.updateElementGeometry === 'function') {
+          canvas.updateElementGeometry(content, {
+            canvasTransform: new DOMMatrix(),
+          })
+        }
       } catch (e) {
         // Render-path failures are treated as transient — e.g. "No cached paint record
         // for element" on the very first paint before the browser has produced a paint

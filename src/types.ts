@@ -3,6 +3,7 @@
 
 export type HtmlInCanvas = {
   onpaint: ((this: HTMLCanvasElement, ev: PaintEvent) => unknown) | null
+  updateElementGeometry?: (element: Element, options?: { canvasTransform?: DOMMatrixInit }) => void
   requestPaint: () => void
   getElementTransform: (element: Element, drawTransform: DOMMatrix) => DOMMatrix
 }

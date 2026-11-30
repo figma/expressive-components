@@ -19,6 +19,7 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
   const setups = []
   const textures = []
   const warnings = []
+  const geometry = []
   let cursor = 0
   let dirty = false
   let paintRequested = false
@@ -43,6 +44,7 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
     width: 300,
     height: 150,
     getBoundingClientRect: () => bounds,
+    updateElementGeometry(root, options) { geometry.push({ root, ...options }) },
     requestPaint() { paintRequested = true },
     getContext: () => ({
       configure() {},
@@ -93,6 +95,7 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
       throw new Error(`Unexpected import: ${name}`)
     },
     console: { warn(...args) { warnings.push(args) } },
+    DOMMatrix: class { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0 },
     GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 },
     window: {
       devicePixelRatio: dpi,
@@ -123,7 +126,7 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
   }
   flush()
   return {
-    canvas, content, frames, setups, textures, warnings,
+    canvas, content, frames, setups, textures, warnings, geometry,
     get error() { return result.error },
     setBounds(value) { bounds = value },
     dispatch(name, event = {}) {
@@ -139,10 +142,30 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
   }
 }
 
+test('standalone effects use CSS geometry while retaining native texture resolution', () => {
+  const r = mountRuntime({ dpi: 2, queue: { drawElementImageToTexture() {} } })
+  assert.equal(r.frames[0].input.width, 512)
+  assert.equal(r.geometry.at(-1).canvasTransform.a, 1)
+  assert.equal(r.geometry.at(-1).canvasTransform.d, 1)
+  assert.equal(r.geometry.at(-1).root, r.content)
+  assert.equal(r.geometry.at(-1).canvasTransform.b, 0)
+  assert.equal(r.geometry.at(-1).canvasTransform.c, 0)
+  assert.equal(r.geometry.at(-1).canvasTransform.e, 0)
+  assert.equal(r.geometry.at(-1).canvasTransform.f, 0)
+  assert.equal('canvasClip' in r.geometry.at(-1), false)
+  r.resize(5120, 5120)
+  assert.equal(r.frames.at(-1).input.width, 4096)
+  assert.equal(r.geometry.at(-1).canvasTransform.a, 1)
+  assert.equal(r.geometry.at(-1).canvasTransform.d, 1)
+  assert.equal('canvasClip' in r.geometry.at(-1), false)
+  r.unmount()
+})
+
 for (const dpi of [1, 1.5, 2]) {
   test(`native textures, scaled pointer input, and button state at DPR ${dpi}`, () => {
     const runtime = mountRuntime({ dpi, hasChildren: false })
     assert.equal(runtime.error, null)
+    assert.equal(runtime.geometry.length, 0)
     assert.equal(runtime.setups[0].input.width, 256 * dpi)
     assert.equal(runtime.setups[0].input.height, 128 * dpi)
     assert.equal(runtime.setups[0].renderScale, dpi)

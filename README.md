@@ -10,12 +10,10 @@ modules exported from Figma or write your own `setup` and `render` functions.
 - **`ShaderEffect`** applies an ordered shader chain to a DOM subtree or renders
   shaders without children.
 
-This is experimental browser technology. Fills require WebGPU in a secure context
-(HTTPS or localhost). Effects on DOM content also require
-[HTML-in-Canvas](https://github.com/WICG/html-in-canvas), currently available in
-recent Chromium builds with experimental web platform features enabled. When
-initialization fails, `ShaderEffect` renders its children as ordinary DOM and
-`ShaderFill` renders nothing. React 18.3 and 19 are supported.
+Requires WebGPU in a secure context (HTTPS or localhost), plus
+[HTML-in-Canvas](https://developer.chrome.com/blog/html-in-canvas) for DOM effects
+(Chrome 157+, no experimental flags). If initialization fails, `ShaderEffect` shows
+its DOM children and `ShaderFill` renders nothing. React 18.3 and 19 are supported.
 
 ## Get started
 
@@ -30,8 +28,7 @@ npm run build
 npm run dev
 ```
 
-Open <http://127.0.0.1:9234> to explore the examples. For DOM effects, enable
-`chrome://flags/#enable-experimental-web-platform-features` and restart Chrome.
+Open <http://127.0.0.1:9234> to explore the examples.
 
 The package is named `@figma/expressive-components`. To use it in another project
 before a registry release, run `npm pack` here and install the resulting `.tgz`
