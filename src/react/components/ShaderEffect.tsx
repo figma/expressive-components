@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState, type JSX, type ReactNode } from 'react'
 
-import type { Shader, HtmlInCanvasElement } from '../types.js'
+import type { Shader, HtmlInCanvasElement } from '../../types.js'
+import { drawableAttributes, getFigmaShadersAttribute, htmlInCanvasAttributes } from '../../utils.js'
 import { useProcessMaskUrl } from '../mask.js'
 import { useShaderRuntime } from '../useShaderRuntime.js'
+import { CanvasCornerProbes } from './CanvasCornerProbes.js'
 
 export type ShaderEffectProps = {
   children?: ReactNode
@@ -26,8 +28,9 @@ export function ShaderEffect({
   const [canvas, setCanvas] = useState<HtmlInCanvasElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const hasChildren = children != null
-  const { error } = useShaderRuntime({ canvas, shaders, hasChildren, contentRef })
+  const { error, mouseProbesRef } = useShaderRuntime({ canvas, shaders, hasChildren, contentRef })
   const processedMask = useProcessMaskUrl(mask)
+  const figmaShaders = getFigmaShadersAttribute('effect', shaders)
 
   // Stable ref callback — an inline arrow would re-bind every render, which can cause
   // React to call the callback with null then with the canvas on each commit, tearing
@@ -36,15 +39,11 @@ export function ShaderEffect({
     setCanvas(ref as unknown as HtmlInCanvasElement | null)
   }, [])
 
-  const canvasAttrs = hasChildren
-    ? { layoutsubtree: '', content: 'drawable' }
-    : ({} as Record<string, unknown>)
-  const drawableAttrs = { drawable: '' } as Record<string, string>
-
   return error !== null ? (
     <>{children}</>
   ) : (
     <canvas
+      data-figma-shaders={figmaShaders}
       className={className}
       style={{
         display: 'block',
@@ -57,17 +56,18 @@ export function ShaderEffect({
         pointerEvents: hasChildren ? undefined : 'none',
       }}
       ref={canvasRef}
-      {...canvasAttrs}
+      {...(hasChildren || mouseProbesRef ? htmlInCanvasAttributes : {})}
     >
       {hasChildren ? (
         <div
           ref={contentRef}
           style={{ position: 'relative', width: '100%', height: '100%' }}
-          {...drawableAttrs}
+          {...drawableAttributes}
         >
           {children}
         </div>
       ) : null}
+      {mouseProbesRef && <CanvasCornerProbes probeRef={mouseProbesRef} />}
     </canvas>
   )
 }

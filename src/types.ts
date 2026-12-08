@@ -79,6 +79,8 @@ export interface CustomEffectState {
   state: Record<string, unknown>
 }
 
+export type ShaderType = 'fill' | 'effect'
+
 export interface ShaderData {
   shader: Shader
   state: Record<string, unknown>
@@ -92,6 +94,7 @@ export type Manifest = {
 }
 
 export type Shader = {
+  id?: string
   setup: (device: GPUDevice, frame: CustomEffectState) => void
   render: (device: GPUDevice, frame: CustomEffectState) => void
   params: Record<string, unknown>

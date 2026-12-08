@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useState, type CSSProperties, type JSX } from 'react'
 
-import type { Shader, HtmlInCanvasElement } from '../types.js'
+import type { Shader, HtmlInCanvasElement } from '../../types.js'
+import { getFigmaShadersAttribute, htmlInCanvasAttributes } from '../../utils.js'
 import { useProcessMaskUrl } from '../mask.js'
 import { useShaderRuntime } from '../useShaderRuntime.js'
+import { CanvasCornerProbes } from './CanvasCornerProbes.js'
 
 export type ShaderFillProps = {
   shader: Shader
@@ -25,8 +27,9 @@ export function ShaderFill({
   const [canvas, setCanvas] = useState<HtmlInCanvasElement | null>(null)
   // Keep the array identity stable so the runtime's setup effect doesn't re-run each render.
   const shaders = useMemo(() => [shader], [shader])
-  const { error } = useShaderRuntime({ canvas, shaders, hasChildren: false })
+  const { error, mouseProbesRef } = useShaderRuntime({ canvas, shaders, hasChildren: false })
   const processedMask = useProcessMaskUrl(mask)
+  const figmaShaders = getFigmaShadersAttribute('fill', shaders)
 
   // Stable ref callback — an inline arrow would re-bind every render, which can cause
   // React to call the callback with null then with the canvas on each commit, tearing
@@ -41,6 +44,7 @@ export function ShaderFill({
       : { width: '100%', height: '100%' }
   return error !== null ? null : (
     <canvas
+      data-figma-shaders={figmaShaders}
       className={className}
       style={{
         display: 'block',
@@ -53,6 +57,9 @@ export function ShaderFill({
         ...style,
       }}
       ref={canvasRef}
-    />
+      {...(mouseProbesRef ? htmlInCanvasAttributes : {})}
+    >
+      {mouseProbesRef && <CanvasCornerProbes probeRef={mouseProbesRef} />}
+    </canvas>
   )
 }

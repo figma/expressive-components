@@ -2,6 +2,15 @@
 
 # Unreleased
 
+# Expressive Components v0.2.2 (8 December 2026)
+
+## Added
+- Browser hosts can render shader fills into their own canvas with `@figma/expressive-components/runtime`.
+- An optional `id` on `Shader`. Components whose shaders have an `id` mark their canvas with `data-figma-shaders` so Figma's editing tools can find the shaders applied to an element.
+
+## Fixed
+- Keep shader mouse positions aligned with the canvas under CSS transforms and zoom.
+
 # Expressive Components v0.2.1 (30 November 2026)
 
 ## Fixed

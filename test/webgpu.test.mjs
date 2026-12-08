@@ -9,21 +9,15 @@ test('mounted consumers see device loss and a later mount acquires a fresh devic
   let states
   let index
   const devices = []
-  const module = { exports: {} }
-  const source = ts.transpileModule(readFileSync(new URL('../src/webgpu.ts', import.meta.url), 'utf8'), {
+  const deviceModule = { exports: {} }
+  const deviceSource = ts.transpileModule(readFileSync(new URL('../src/webgpuDevice.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText
-  vm.runInNewContext(source, {
-    exports: module.exports,
-    require: () => ({
-      useEffect(fn) { effect = fn },
-      useState(initial) {
-        const slot = index++
-        const target = states
-        target[slot] = initial
-        return [initial, value => { target[slot] = value }]
-      },
-    }),
+  const module = { exports: {} }
+  const source = ts.transpileModule(readFileSync(new URL('../src/react/webgpu.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText
+  const sandbox = {
     console,
     navigator: { gpu: { async requestAdapter() {
       return { async requestDevice() {
@@ -33,6 +27,28 @@ test('mounted consumers see device loss and a later mount acquires a fresh devic
         return device
       } }
     } } },
+  }
+  vm.runInNewContext(deviceSource, {
+    ...sandbox,
+    exports: deviceModule.exports,
+  })
+  vm.runInNewContext(source, {
+    ...sandbox,
+    exports: module.exports,
+    require: (name) => {
+      if (name === '../webgpuDevice.js') {
+        return deviceModule.exports
+      }
+      return {
+        useEffect(fn) { effect = fn },
+        useState(initial) {
+          const slot = index++
+          const target = states
+          target[slot] = initial
+          return [initial, value => { target[slot] = value }]
+        },
+      }
+    },
   })
   const mount = () => {
     states = []

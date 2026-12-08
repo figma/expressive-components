@@ -20,3 +20,22 @@ export function getRenderSize(
     dpi: scale,
   }
 }
+
+export function getContentBoxSize(style: CSSStyleDeclaration): { width: number; height: number } {
+  const width = parseFloat(style.width)
+  const height = parseFloat(style.height)
+  if (style.boxSizing !== 'border-box') {
+    return { width, height }
+  }
+  const horizontalInsets =
+    parseFloat(style.paddingLeft) +
+    parseFloat(style.paddingRight) +
+    parseFloat(style.borderLeftWidth) +
+    parseFloat(style.borderRightWidth)
+  const verticalInsets =
+    parseFloat(style.paddingTop) +
+    parseFloat(style.paddingBottom) +
+    parseFloat(style.borderTopWidth) +
+    parseFloat(style.borderBottomWidth)
+  return { width: width - horizontalInsets, height: height - verticalInsets }
+}

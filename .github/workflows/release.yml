@@ -104,7 +104,7 @@ jobs:
           for (const path of paths) {
             if (!path.startsWith('dist/') && !['package.json', 'README.md', 'LICENSE'].includes(path)) throw Error(`Unexpected file: ${path}`);
           }
-          for (const path of ['dist/index.js', 'dist/index.d.ts', 'dist/source.generated.js', 'dist/source.generated.d.ts']) {
+          for (const path of ['dist/index.js', 'dist/index.d.ts', 'dist/runtime.js', 'dist/runtime.d.ts', 'dist/source.generated.js', 'dist/source.generated.d.ts']) {
             if (!paths.includes(path)) throw Error(`Missing export: ${path}`);
           }
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Verified ${p.filename} (${paths.length} files).\nSource commit: ${process.env.GITHUB_SHA}\n`);

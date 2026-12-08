@@ -31,6 +31,7 @@ For browser requirements, see the [package README](../README.md).
   should produce different colors.
 - `animated-fill`: check that the 256 × 256 fill changes from red to blue.
 - `mouse-fill`: move the pointer over the 256 × 256 fill and check its response. Hold the primary button to turn the disc blue.
+- `tilted-mouse-fill`: move the mouse over the rotated and skewed fill. The disc should center on the cursor and turn blue while the primary button is held inside the canvas.
 
 Inspect browser warnings if rendering fails. On initialization failure,
 `ShaderEffect` falls back to its DOM children and `ShaderFill` renders nothing;

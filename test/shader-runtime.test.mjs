@@ -4,15 +4,28 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { beginGpuErrorScope } from '../dist/gpuErrors.js'
-import { getRenderSize } from '../dist/renderSize.js'
+import * as renderSize from '../dist/renderSize.js'
+import * as cornerProbes from '../dist/cornerProbes.js'
 
 // Exercise the hook's effects and event handlers without a browser or GPU driver.
+const runtimeSource = ts.transpileModule(
+  readFileSync(new URL('../src/shaderRuntime.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+).outputText
 const source = ts.transpileModule(
-  readFileSync(new URL('../src/useShaderRuntime.ts', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/react/useShaderRuntime.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+).outputText
+const mouseManagerSource = ts.transpileModule(
+  readFileSync(new URL('../src/mouseManager.ts', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS } },
 ).outputText
 
-function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, queue = {} } = {}) {
+function mountRuntime({
+  dpi = 2, width = 256, height = 128, hasChildren = true, queue = {},
+  shaders: initialShaders, afterCommit, failObserver = false, autoFlush = true, probeMode,
+  hasLayoutBox = true,
+} = {}) {
   const slots = []
   const listeners = new Map()
   const frames = []
@@ -20,11 +33,16 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
   const textures = []
   const warnings = []
   const geometry = []
+  const observationCalls = { add: 0, remove: 0, disconnect: 0 }
   let cursor = 0
   let dirty = false
   let paintRequested = false
   let pending = []
   let resize
+  let contentWidth = width
+  let contentHeight = height
+  let probePositions
+  let syntheticMouseEvents = 0
   let bounds = { left: 20, top: 30, width: width * 2, height: height * 2 }
   const texture = (width, height) => ({ width, height, destroy() { this.destroyed = true } })
   const device = {
@@ -38,21 +56,26 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
       return result
     },
   }
-  const canvas = {
+  const canvas = Object.assign(new EventTarget(), {
     clientWidth: width,
     clientHeight: height,
     width: 300,
     height: 150,
+    ownerDocument: { defaultView: null },
     getBoundingClientRect: () => bounds,
-    updateElementGeometry(root, options) { geometry.push({ root, ...options }) },
+    getClientRects: () => hasLayoutBox ? [bounds] : [],
+    updateElementGeometry: probeMode === 'modern' || (hasChildren && probeMode !== 'legacy')
+      ? (root, options) => geometry.push({ root, ...options })
+      : undefined,
+    ...(probeMode === 'legacy' ? { layoutSubtree: false } : {}),
     requestPaint() { paintRequested = true },
     getContext: () => ({
       configure() {},
       getCurrentTexture: () => texture(canvas.width, canvas.height),
     }),
-  }
+  })
   const snapshot = (frame) => ({ ...frame, mousePosition: { ...frame.mousePosition } })
-  const shaders = Array.from({ length: 2 }, () => ({
+  let shaders = initialShaders ?? Array.from({ length: 2 }, () => ({
     setup(_device, frame) { setups.push(snapshot(frame)) },
     render(_device, frame) { frames.push(snapshot(frame)) },
     params: {},
@@ -77,63 +100,140 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
       const index = cursor++
       const previous = slots[index]
       if (!deps || !previous || deps.some((value, i) => value !== previous.deps[i])) {
-        pending.push(() => {
-          previous?.cleanup?.()
-          slots[index] = { deps, cleanup: fn() }
+        pending.push({
+          cleanup: previous?.cleanup,
+          setup() { slots[index] = { deps, cleanup: fn() } },
         })
       }
     },
   }
+  const contextGlobals = {
+    console: { warn(...args) { warnings.push(args) } },
+    DOMMatrix: class { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0 },
+    PointerEvent: class extends Event {
+      constructor(name, { clientX, clientY }) {
+        super(name)
+        syntheticMouseEvents++
+        this.offsetX = (clientX - bounds.left) * contentWidth / bounds.width
+        this.offsetY = (clientY - bounds.top) * contentHeight / bounds.height
+      }
+    },
+    getComputedStyle: () => ({
+      width: `${contentWidth}px`,
+      height: `${contentHeight}px`,
+      boxSizing: 'content-box',
+      paddingLeft: '0px',
+      paddingTop: '0px',
+      borderLeftWidth: '0px',
+      borderTopWidth: '0px',
+      zoom: '1',
+      scale: 'none',
+      transform: 'none',
+      perspective: 'none',
+      rotate: 'none',
+    }),
+    GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 },
+    window: {
+      devicePixelRatio: dpi,
+      addEventListener(name, fn) { observationCalls.add++; listeners.set(name, fn) },
+      removeEventListener(name) { observationCalls.remove++; listeners.delete(name) },
+    },
+    ResizeObserver: class {
+      constructor(fn) { resize = fn }
+      observe() { if (failObserver) { throw new Error('Observer registration failed') } }
+      disconnect() { observationCalls.disconnect++ }
+    },
+  }
+  const mouseManagerExports = {}
+  vm.runInNewContext(mouseManagerSource, {
+    ...contextGlobals,
+    exports: mouseManagerExports,
+    require(name) {
+      if (name === './renderSize.js') { return renderSize }
+      if (name === './cornerProbes.js') { return cornerProbes }
+      throw new Error(`Unexpected import: ${name}`)
+    },
+  })
+  const runtimeExports = {}
+  vm.runInNewContext(runtimeSource, {
+    ...contextGlobals,
+    exports: runtimeExports,
+    require(name) {
+      if (name === './gpuErrors.js') { return { beginGpuErrorScope } }
+      if (name === './renderSize.js') { return renderSize }
+      if (name === './mouseManager.js') { return mouseManagerExports }
+      throw new Error(`Unexpected import: ${name}`)
+    },
+  })
   const exports = {}
   vm.runInNewContext(source, {
+    ...contextGlobals,
     exports,
     require(name) {
       if (name === 'react') { return react }
       if (name === './webgpu.js') { return { useWebGPUDevice: () => ({ device, error: null }) } }
-      if (name === './gpuErrors.js') { return { beginGpuErrorScope } }
-      if (name === './renderSize.js') { return { getRenderSize } }
+      if (name === '../shaderRuntime.js') { return runtimeExports }
+      if (name === '../cornerProbes.js') { return cornerProbes }
       throw new Error(`Unexpected import: ${name}`)
-    },
-    console: { warn(...args) { warnings.push(args) } },
-    DOMMatrix: class { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0 },
-    GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 },
-    window: {
-      devicePixelRatio: dpi,
-      addEventListener(name, fn) { listeners.set(name, fn) },
-      removeEventListener(name) { listeners.delete(name) },
-    },
-    ResizeObserver: class {
-      constructor(fn) { resize = fn }
-      observe() {}
-      disconnect() {}
     },
   })
   const content = {}
+  const probe = {
+    isConnected: true,
+    children: [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v], index) => ({
+      getBoundingClientRect() {
+        return probePositions?.[index] ?? {
+          x: bounds.left + u * bounds.width,
+          y: bounds.top + v * bounds.height,
+        }
+      },
+    })),
+  }
   let result
+  const render = (contentRef = { current: content }, nextShaders = shaders) => {
+    shaders = nextShaders
+    cursor = 0
+    pending = []
+    result = exports.useShaderRuntime({ canvas, shaders, hasChildren, contentRef })
+  }
+  const commit = (beforeSetup = () => {}) => {
+    const effects = pending
+    pending = []
+    effects.forEach(({ cleanup }) => cleanup?.())
+    beforeSetup()
+    if (result.mouseProbesRef) {
+      result.mouseProbesRef.current = probe
+    }
+    effects.forEach(({ setup }) => setup())
+    afterCommit?.((nextShaders) => { shaders = nextShaders; dirty = true })
+  }
   const flush = () => {
     do {
       dirty = false
-      cursor = 0
-      result = exports.useShaderRuntime({ canvas, shaders, hasChildren, contentRef: { current: content } })
-      const effects = pending
-      pending = []
-      effects.forEach((run) => run())
+      render()
+      commit()
     } while (dirty)
     if (paintRequested) {
       paintRequested = false
       canvas.onpaint?.({ changedElements: [] })
     }
   }
-  flush()
+  if (autoFlush) { flush() }
   return {
-    canvas, content, frames, setups, textures, warnings, geometry,
+    canvas, content, frames, setups, textures, warnings, geometry, observationCalls, probe,
+    render, commit, flush,
     get error() { return result.error },
+    get syntheticMouseEvents() { return syntheticMouseEvents },
     setBounds(value) { bounds = value },
+    setProbePositions(value) { probePositions = value },
     dispatch(name, event = {}) {
-      listeners.get(name)?.({ clientX: 276, clientY: 158, button: 0, ...event })
+      listeners.get(name)?.({ clientX: 276, clientY: 158, buttons: 0, pointerId: 1, ...event })
       flush()
     },
     resize(width, height) {
+      contentWidth = width
+      contentHeight = height
+      bounds = { ...bounds, width: width * 2, height: height * 2 }
       resize([{ contentRect: { width, height } }])
       flush()
     },
@@ -141,6 +241,139 @@ function mountRuntime({ dpi = 2, width = 256, height = 128, hasChildren = true, 
     listeners,
   }
 }
+
+test('initial setup waits for readiness and uses the parent replacement', () => {
+  const calls = []
+  const replacement = [{
+    params: {},
+    setup() { calls.push('setup replacement') },
+    render() { calls.push('render replacement') },
+  }]
+  let replaced = false
+  const r = mountRuntime({
+    hasChildren: false,
+    shaders: [{
+      params: {},
+      setup() { throw new Error('Temporary shader must not run') },
+      render() { calls.push('render temporary') },
+    }],
+    afterCommit(updateShaders) {
+      if (!replaced) {
+        replaced = true
+        updateShaders(replacement)
+      }
+    },
+  })
+  assert.equal(r.error, null)
+  assert.deepEqual(calls, ['setup replacement', 'render replacement'])
+  assert.deepEqual(r.warnings, [])
+  r.unmount()
+})
+
+test('shader cleanup blocks outgoing renders before replacement setup', () => {
+  const r = mountRuntime({ hasChildren: false })
+  const frames = r.frames.length
+  const calls = []
+  r.render(undefined, [{
+    params: {},
+    setup() { calls.push('setup replacement') },
+    render() { calls.push('render replacement') },
+  }])
+  r.commit(() => {
+    r.listeners.get('pointerdown')({ clientX: 276, clientY: 158, buttons: 1, pointerId: 1 })
+    assert.equal(r.frames.length, frames)
+  })
+  assert.deepEqual(calls, ['setup replacement', 'render replacement'])
+  r.unmount()
+})
+
+test('unmount releases textures after observer registration throws', () => {
+  const r = mountRuntime({
+    autoFlush: false,
+    failObserver: true,
+    queue: { drawElementImageToTexture() {} },
+  })
+  assert.throws(() => r.flush(), /Observer registration failed/)
+  assert.ok(r.textures.length > 0)
+  r.unmount()
+  assert.ok(r.textures.every((texture) => texture.destroyed))
+  assert.equal(r.canvas.onpaint, null)
+  assert.equal(r.listeners.size, 0)
+  assert.deepEqual(r.observationCalls, { add: 0, remove: 0, disconnect: 0 })
+})
+
+test('unmount before readiness preserves a host paint handler', () => {
+  const r = mountRuntime({ autoFlush: false, queue: { drawElementImageToTexture() {} } })
+  const hostPaint = () => {}
+  r.canvas.onpaint = hostPaint
+  r.render()
+  r.commit()
+  r.unmount()
+  assert.equal(r.canvas.onpaint, hostPaint)
+  assert.deepEqual(r.observationCalls, { add: 0, remove: 0, disconnect: 0 })
+  assert.ok(r.textures.every((texture) => texture.destroyed))
+})
+
+test('normal unmount disconnects each observer and pointer handler once', () => {
+  const r = mountRuntime({ hasChildren: false })
+  assert.deepEqual(r.observationCalls, { add: 5, remove: 0, disconnect: 0 })
+  r.unmount()
+  assert.deepEqual(r.observationCalls, { add: 5, remove: 5, disconnect: 1 })
+})
+
+test('DOM capture reads only committed content refs', () => {
+  const captures = []
+  const r = mountRuntime({ queue: { drawElementImageToTexture({ source }) { captures.push(source) } } })
+  const setupCount = r.setups.length
+  const textureCount = r.textures.length
+  const nextRef = { current: {} }
+  assert.equal(captures.at(-1), r.content)
+
+  r.render(nextRef)
+  r.canvas.onpaint({ changedElements: [r.content] })
+  assert.equal(captures.at(-1), r.content, 'a render without a commit must keep the previous content ref')
+
+  r.commit()
+  r.canvas.onpaint({ changedElements: [nextRef.current] })
+  assert.equal(captures.at(-1), nextRef.current, 'the committed replacement ref must be used on the next paint')
+  assert.equal(r.setups.length, setupCount, 'replacing the content ref must keep the runtime mounted')
+  assert.equal(r.textures.length, textureCount)
+
+  nextRef.current = {}
+  r.canvas.onpaint({ changedElements: [nextRef.current] })
+  assert.equal(captures.at(-1), nextRef.current, 'element changes inside the same ref must remain visible')
+  r.unmount()
+})
+
+test('render and resize use the device in the shader state after setup replaces it', () => {
+  let scopes = 0
+  const allocations = []
+  const r = mountRuntime({ hasChildren: false, shaders: [{
+    params: {},
+    setup(device, frame) {
+      frame.gpu.device = {
+        ...device,
+        pushErrorScope(filter) {
+          scopes++
+          device.pushErrorScope(filter)
+        },
+        createTexture(descriptor) {
+          const texture = device.createTexture(descriptor)
+          allocations.push(texture)
+          return texture
+        },
+      }
+    },
+    render(device, frame) { assert.equal(device, frame.gpu.device) },
+  }] })
+  assert.equal(scopes, 3, 'initial render scopes')
+  r.resize(400, 200)
+  assert.equal(scopes, 9, 'resize and subsequent render scopes')
+  assert.equal(allocations.length, 3, 'input and both intermediate textures')
+  assert.deepEqual(r.warnings, [])
+  r.unmount()
+  assert.ok(allocations.every((texture) => texture.destroyed))
+})
 
 test('standalone effects use CSS geometry while retaining native texture resolution', () => {
   const r = mountRuntime({ dpi: 2, queue: { drawElementImageToTexture() {} } })
@@ -161,8 +394,15 @@ test('standalone effects use CSS geometry while retaining native texture resolut
   r.unmount()
 })
 
+test('starts with small textures when a hidden canvas declares a large CSS size', () => {
+  const runtime = mountRuntime({ dpi: 1, width: 4096, height: 4096, hasChildren: false, hasLayoutBox: false })
+  assert.equal(runtime.error, null)
+  assert.deepEqual(runtime.textures.map(({ width, height }) => [width, height]), [[1, 1], [1, 1], [1, 1]])
+  runtime.unmount()
+})
+
 for (const dpi of [1, 1.5, 2]) {
-  test(`native textures, scaled pointer input, and button state at DPR ${dpi}`, () => {
+  test(`native textures, scaled mouse input, and button state at DPR ${dpi}`, () => {
     const runtime = mountRuntime({ dpi, hasChildren: false })
     assert.equal(runtime.error, null)
     assert.equal(runtime.geometry.length, 0)
@@ -175,24 +415,28 @@ for (const dpi of [1, 1.5, 2]) {
     assert.equal('physicalWidth' in second.output, false)
 
     runtime.dispatch('pointermove')
+    assert.ok(runtime.syntheticMouseEvents > 0)
     assert.equal(runtime.frames.at(-1).mousePosition.x, 128 * dpi)
     assert.equal(runtime.frames.at(-1).mousePosition.y, 64 * dpi)
-    runtime.dispatch('pointerdown', { button: 2 })
+    runtime.dispatch('pointerdown', { buttons: 2 })
     assert.equal(runtime.frames.at(-1).mousePosition.down, false)
-    runtime.dispatch('pointerdown')
+    runtime.dispatch('pointerdown', { buttons: 1 })
     assert.equal(runtime.frames.at(-1).mousePosition.down, true)
-    runtime.dispatch('pointerup', { button: 2 })
+    runtime.dispatch('pointermove', { clientX: 540, buttons: 1 })
+    assert.equal(runtime.frames.at(-1).mousePosition.down, false)
+    runtime.dispatch('pointermove', { buttons: 1 })
+    assert.equal(runtime.frames.at(-1).mousePosition.down, true)
+    runtime.dispatch('pointerup', { buttons: 1 })
     assert.equal(runtime.frames.at(-1).mousePosition.down, true)
     runtime.dispatch('pointerup')
     assert.equal(runtime.frames.at(-1).mousePosition.down, false)
-    runtime.dispatch('pointerdown')
+    runtime.dispatch('pointerdown', { buttons: 1 })
     runtime.dispatch('pointercancel')
     assert.equal(runtime.frames.at(-1).mousePosition.down, false)
 
     runtime.resize(600, 400)
     assert.equal(runtime.frames.at(-1).output.width, 600 * dpi)
     assert.equal(runtime.frames.at(-1).output.height, 400 * dpi)
-    runtime.setBounds({ left: 20, top: 30, width: 1200, height: 800 })
     runtime.dispatch('pointermove', { clientX: 620, clientY: 430 })
     assert.equal(runtime.frames.at(-1).mousePosition.x, 300 * dpi)
     assert.equal(runtime.frames.at(-1).mousePosition.y, 200 * dpi)
@@ -200,6 +444,78 @@ for (const dpi of [1, 1.5, 2]) {
     assert.equal(runtime.listeners.size, 0)
     assert.ok(runtime.textures.every((texture) => texture.destroyed))
     assert.deepEqual(runtime.warnings, [])
+  })
+}
+
+test('keeps a held mouse press when another pointer moves or cancels', () => {
+  const runtime = mountRuntime({ hasChildren: false })
+  runtime.dispatch('pointerdown', { pointerType: 'mouse', buttons: 1 })
+  const held = runtime.frames.at(-1).mousePosition
+  assert.equal(held.down, true)
+
+  runtime.dispatch('pointermove', { pointerId: 2, pointerType: 'pen', clientX: 328 })
+  assert.deepEqual(runtime.frames.at(-1).mousePosition, held)
+  runtime.dispatch('pointercancel', { pointerId: 2, pointerType: 'pen' })
+  assert.equal(runtime.frames.at(-1).mousePosition.down, true)
+
+  runtime.dispatch('pointercancel', { pointerType: 'mouse' })
+  assert.equal(runtime.frames.at(-1).mousePosition.down, false)
+  runtime.dispatch('pointerdown', { pointerId: 2, pointerType: 'pen', buttons: 1 })
+  assert.equal(runtime.frames.at(-1).mousePosition.down, true)
+  runtime.dispatch('blur')
+  assert.equal(runtime.frames.at(-1).mousePosition.down, false)
+  runtime.unmount()
+})
+
+test('inverts perspective using the four canvas corner markers', () => {
+  const project = (x, y) => ({
+    x: (100 * x + 20 * y + 10) / (1 + x / 4),
+    y: (30 * x + 90 * y + 15) / (1 + x / 4),
+  })
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => ({
+    getBoundingClientRect: () => project(x, y),
+  }))
+  const point = project(0.3, 0.65)
+  const mapped = cornerProbes.mapViewportToNormalizedCanvasCoords(corners, point.x, point.y)
+  assert.ok(mapped && Math.hypot(mapped.x - 0.3, mapped.y - 0.65) < 1e-10)
+})
+
+test('rejects a collapsed line despite rounding of the corner coordinates', () => {
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => ({
+    getBoundingClientRect() {
+      const t = 256 * x + 172.8 * y
+      return { x: Math.fround(300.23 + t), y: Math.fround(170.37 + 0.6 * t) }
+    },
+  }))
+  assert.equal(cornerProbes.mapViewportToNormalizedCanvasCoords(corners, 410, 235), null)
+})
+
+for (const probeMode of ['legacy', 'modern']) {
+  test(`pure fills use ${probeMode} canvas corner markers without capturing DOM input`, () => {
+    let captures = 0
+    const runtime = mountRuntime({
+      hasChildren: false,
+      probeMode,
+      queue: { drawElementImageToTexture() { captures++ } },
+    })
+    runtime.setProbePositions([
+      { x: 532, y: 30 }, { x: 20, y: 30 }, { x: 20, y: 286 }, { x: 532, y: 286 },
+    ])
+    runtime.dispatch('pointerdown', { clientX: 404, clientY: 158, buttons: 1 })
+    assert.deepEqual(runtime.frames.at(-1).mousePosition, { x: 128, y: 128, down: true })
+    assert.equal(runtime.geometry.length, probeMode === 'modern' ? 1 : 0)
+    if (probeMode === 'modern') {
+      assert.equal(runtime.geometry[0].root, runtime.probe)
+    }
+
+    runtime.setProbePositions([
+      { x: 532, y: 30 }, { x: 532, y: 30 }, { x: 532, y: 286 }, { x: 532, y: 286 },
+    ])
+    runtime.dispatch('pointermove', { clientX: 405, clientY: 158, buttons: 1 })
+    assert.deepEqual(runtime.frames.at(-1).mousePosition, { x: 0, y: 0, down: false })
+    assert.equal(runtime.syntheticMouseEvents, 0)
+    assert.equal(captures, 0)
+    runtime.unmount()
   })
 }
 
@@ -246,7 +562,7 @@ for (const mode of ['draw', 'copy', 'legacy', 'draw-fallback']) {
   })
 }
 
-test('capped textures keep shader scale and pointer coordinates consistent after resizing', () => {
+test('capped textures keep shader scale and mouse coordinates consistent after resizing', () => {
   let captures = 0
   const runtime = mountRuntime({
     width: 5120,
@@ -264,6 +580,8 @@ test('capped textures keep shader scale and pointer coordinates consistent after
   assert.equal(runtime.textures.length, allocations)
   assert.equal(captures, 2)
   assert.equal(runtime.frames.at(-1).renderScale, 4096 / 6144)
+  assert.equal(runtime.frames.at(-1).mousePosition.x, 2560 * 4096 / 6144)
+  assert.equal(runtime.frames.at(-1).mousePosition.y, 2560 * 4096 / 6144)
   runtime.resize(256, 128)
   assert.equal(runtime.frames.at(-1).output.width, 512)
   assert.equal(runtime.frames.at(-1).output.height, 256)

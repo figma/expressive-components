@@ -145,7 +145,7 @@ new shader object/array when parameters change.
 | `input` | Rasterized DOM or preceding shader output; fills receive a zeroed scratch texture |
 | `output` | Current render target; may be `null` during setup |
 | `time`, `deltaTime`, `frame` | Elapsed milliseconds, frame delta, and frame counter |
-| `mousePosition` | Pointer coordinates in backing-texture pixels; `down` tracks the primary button |
+| `mousePosition` | Mouse coordinates in backing-texture pixels. `down` is true while the primary button is held inside the canvas. |
 | `renderScale` | Texture pixels per CSS pixel: device pixel ratio, reduced for capped canvases |
 | `params` | The shader's parameter object |
 | `state` | Per-shader scratch state shared between setup and render |
@@ -156,9 +156,9 @@ and `height` are native backing-texture dimensions in pixels. Multiply CSS-space
 lengths such as blur radii by `frame.renderScale` before using them in a shader.
 
 Set `manifest.isAnimated` to advance the clock and render continuously. Set
-`manifest.usesMouse` to track pointer movement and primary-button down/up/cancel,
-repainting on input. Include the manifest on the shader object (`{ setup, render, params, manifest }`). Omitting it
-uses `DEFAULT_MANIFEST`, which disables both behaviors.
+`manifest.usesMouse` to track mouse position and mouse button state, repainting when they change.
+Include the manifest on the shader object (`{ setup, render, params, manifest }`).
+Omitting it uses `DEFAULT_MANIFEST`, which disables both behaviors.
 
 The runtime shares one GPU device across the page, manages canvas/input/intermediate
 textures, and observes resizing. GPU validation, allocation failures, and device loss
@@ -167,9 +167,9 @@ After device loss, remounting acquires a fresh shared device. Shader resources s
 in `frame.state` are not explicitly disposed by the runtime.
 
 Fragment positions and `mousePosition` use the same texture-pixel coordinate space.
-Pointer coordinates account for the canvas’s displayed bounds, including scaled
-parents. See the mouse fill example for a disc that follows the pointer and changes
-color while the primary button is pressed.
+The tilted-mouse-fill example shows a disc that follows the cursor on a transformed canvas.
+Mouse tracking uses drawable geometry when HTML-in-Canvas is available. Pure GPU
+fills also support mouse tracking in browsers with WebGPU alone.
 
 Migration from the previous runtime: textures no longer override native `width` and
 `height` or expose `physicalWidth`, `physicalHeight`, and `dpi` metadata. Use native
@@ -180,12 +180,28 @@ pointer coordinates.
 
 | Component | Props |
 | --- | --- |
-| `ShaderFill` | `shader`, optional `width`, `height`, `className`, `style`, `mask` |
-| `ShaderEffect` | `shaders`, optional `width`, `height`, `children`, `className`, `mask` |
+| `ShaderFill` | `shader`, optional `id`, `width`, `height`, `className`, `style`, `mask` |
+| `ShaderEffect` | `shaders`, optional `id`, `width`, `height`, `children`, `className`, `mask` |
+
+When at least one of a component's shaders has an `id`, the component marks its canvas with `data-figma-shaders` so Figma's editing tools can find the shaders applied to an element.
 
 Both components expose TypeScript prop types. `Shader`, `CustomEffectState`,
 `Manifest`, the HTML-in-Canvas types, `DEFAULT_MANIFEST`, and `useWebGPUDevice`
 are also exported.
+
+A browser host can render a fill into its own canvas through the React-free runtime:
+
+```ts
+import { acquireDevice, mountShaderRuntime } from '@figma/expressive-components/runtime'
+
+const device = await acquireDevice()
+const runtime = mountShaderRuntime({ canvas, device, hasChildren: false })
+if (runtime.ready) {
+  runtime.setShaders([shader])
+  runtime.observe()
+}
+// Call runtime.cancel() when the host removes the canvas.
+```
 
 Tools that embed editable runtime code can import the source map:
 
